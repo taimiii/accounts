@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Purchase Return</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  select, input[type=date] { width: 100%; padding: 12px; font-size: 1rem; border: 1px solid var(--line);
+                             border-radius: 8px; background: var(--bg); color: var(--text); }
+  option { background: var(--card); color: var(--text); }
+  .hide { display: none; } .sp { margin-top: 16px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; } .btns button { margin-top: 14px; flex: 1 1 140px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; } .row small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+  .lhead, .line { display: grid; grid-template-columns: 1fr 90px 90px 80px 90px 110px; gap: 8px; align-items: center; }
+  .lhead { font-weight: 700; font-size: .82rem; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .line { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .line input[type=text] { padding: 9px; text-align: right; }
+  .r { text-align: right; } .amt { text-align: right; font-weight: 600; }
+  .cell::before { display: none; }
+  .total { display: flex; justify-content: space-between; font-size: 1.15rem; font-weight: 700; border-top: 2px solid var(--text); margin-top: 12px; padding-top: 8px; }
+  @media (max-width: 700px) {
+    .two { grid-template-columns: 1fr; }
+    .lhead { display: none; }
+    .line { grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 10px; }
+    .line .cell.name { grid-column: 1 / -1; font-weight: 700; }
+    .cell::before { display: block; content: attr(data-l); font-size: .72rem; color: var(--muted); font-weight: 400; }
+    .cell.name::before { display: none; }
+    .line .r, .line .amt { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="who"><b>Purchase Return</b><small id="sub"></small></div>
+  <button class="ghost" onclick="location.href='app.html'">Back</button>
+</header>
+
+<main class="wrap">
+  <p class="err" id="err"></p>
+
+  <div class="card hide" id="blocked">
+    <h2 id="blockedTitle">Select a store first</h2>
+    <p class="muted" id="blockedText">Purchase returns are recorded inside one store. Choose your working store on the dashboard.</p>
+    <div class="btns"><button onclick="location.href='app.html'">Go to dashboard</button></div>
+  </div>
+
+  <div class="card hide" id="done">
+    <h2 id="doneTitle"></h2>
+    <p id="doneText" class="muted"></p>
+    <div class="btns">
+      <button onclick="location.reload()">New return</button>
+      <button class="ghost" onclick="location.href='vendorpay.html'">Vendor payments</button>
+    </div>
+  </div>
+
+  <div class="card hide" id="form">
+    <h2>Return goods to a vendor</h2>
+    <p class="muted">Pick the vendor and the purchase invoice, then enter how many units go back. Stock goes down and what you owe the vendor goes down by the same amount (at the cost on that batch).</p>
+    <div class="two">
+      <div><label>Vendor</label><select id="vendor"><option value="">Select vendor</option></select></div>
+      <div><label>Purchase invoice</label><select id="purchase"><option value="">Select invoice</option></select></div>
+    </div>
+
+    <div id="detail" class="hide">
+      <div class="lhead"><div>Product</div><div class="r">Batch</div><div class="r">Cost</div><div class="r">In stock</div><div class="r">Return qty</div><div class="r">Amount</div></div>
+      <div id="lines"></div>
+      <div class="total"><span>Credit from vendor</span><span id="ttot">Rs 0</span></div>
+      <div class="two">
+        <div><label>Return date</label><input id="rdate" type="date"></div>
+        <div><label>Note (optional)</label><input id="note" type="text" placeholder="For example: damaged, expired" autocomplete="off"></div>
+      </div>
+      <div class="btns"><button id="save">Record return</button></div>
+    </div>
+  </div>
+
+  <div class="card hide sp" id="listCard">
+    <h2>Returns made</h2>
+    <div id="rlist">Loading...</div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script>
+  if (!Store.token || !can('purchases')) location.replace('app.html');
+  const $ = id => document.getElementById(id);
+  const sid = Store.storeId;
+  let L = null, P = [], cur = null, qtys = {};
+
+  function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 4500); }
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+  const n = v => { const x = parseFloat(v); return isNaN(x) ? 0 : x; };
+  const money = v => 'Rs ' + Number(v || 0).toLocaleString('en-PK', { maximumFractionDigits: 2 });
+  const day = v => { const d = new Date(v); return v && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : ''; };
+  function block(title, text) { $('blockedTitle').textContent = title; $('blockedText').textContent = text; $('blocked').classList.remove('hide'); }
+
+  async function init() {
+    const u = Store.user;
+    if (u && u.hideCost) return block('Not available', 'Purchase returns use cost prices, which are hidden for your account.');
+    if (!sid) return block('Select a store first', 'Purchase returns are recorded inside one store. Choose your working store on the dashboard.');
+    $('sub').textContent = Store.storeName;
+    try {
+      L = await api('getLists', { storeId: sid });
+      P = await api('listPurchases', { storeId: sid });
+    } catch (e) { $('err').textContent = e.message; return; }
+    const withPurchases = {}; P.forEach(p => withPurchases[p.vendorId] = 1);
+    (L.vendors || []).filter(v => withPurchases[v.VendorID]).forEach(v => { const o = el('option', v.VendorName); o.value = v.VendorID; $('vendor').appendChild(o); });
+    $('rdate').value = new Date().toLocaleDateString('en-CA'); $('rdate').max = $('rdate').value;
+    $('form').classList.remove('hide'); $('listCard').classList.remove('hide');
+    loadReturns();
+  }
+
+  $('vendor').onchange = () => {
+    const sel = $('purchase'); sel.textContent = ''; sel.appendChild(Object.assign(el('option', 'Select invoice'), { value: '' }));
+    P.filter(p => p.vendorId === $('vendor').value).forEach(p => {
+      const o = el('option', day(p.date) + '  -  ' + (p.ref ? p.ref + '  -  ' : '') + money(p.total) + (p.returned ? '  (returned ' + money(p.returned) + ')' : '')); o.value = p.PurchaseID; sel.appendChild(o);
+    });
+    $('detail').classList.add('hide'); cur = null;
+  };
+
+  $('purchase').onchange = async () => {
+    const id = $('purchase').value; $('detail').classList.add('hide'); cur = null; qtys = {};
+    if (!id) return;
+    try { cur = await api('getPurchaseForEdit', { purchaseId: id }); } catch (e) { return toast(e.message); }
+    drawLines(); $('detail').classList.remove('hide');
+  };
+
+  function drawLines() {
+    const box = $('lines'); box.textContent = '';
+    cur.items.forEach(i => {
+      const d = el('div', undefined, 'line'), cell = (cls, label, text) => { const c = el('div', text, 'cell ' + cls); c.dataset.l = label; d.appendChild(c); return c; };
+      cell('name', 'Product', i.name + (i.sku ? ' (' + i.sku + ')' : ''));
+      cell('r', 'Batch', i.batchNo); cell('r', 'Cost', money(i.cost)); cell('r', 'In stock', String(i.remaining));
+      const cq = cell('r', 'Return qty'), amt = el('div', money(0), 'amt'), ca = cell('r', 'Amount'); ca.appendChild(amt);
+      if (i.remaining > 0) {
+        const inp = el('input'); inp.type = 'text'; inp.inputMode = 'numeric'; inp.autocomplete = 'off'; inp.placeholder = '0'; cq.appendChild(inp);
+        inp.oninput = () => {
+          let q = Math.floor(n(inp.value)); if (q < 0) q = 0;
+          if (q > i.remaining) { q = i.remaining; inp.value = q; toast('Only ' + i.remaining + ' left in batch ' + i.batchNo + '.'); }
+          qtys[i.batchId] = q; amt.textContent = money(q * i.cost); total();
+        };
+      } else cq.textContent = 'None left';
+      box.appendChild(d);
+    });
+    total();
+  }
+  function total() { $('ttot').textContent = money(cur ? cur.items.reduce((a, i) => a + (qtys[i.batchId] || 0) * i.cost, 0) : 0); }
+
+  $('save').onclick = async () => {
+    if (!cur) return;
+    const items = cur.items.filter(i => (qtys[i.batchId] || 0) > 0).map(i => ({ batchId: i.batchId, qty: qtys[i.batchId] }));
+    if (!items.length) return toast('Enter the quantity to return.');
+    if (!$('rdate').value) return toast('Choose the return date.');
+    $('save').disabled = true; $('save').textContent = 'Saving...';
+    try {
+      const r = await api('createPurchaseReturn', { purchaseId: cur.purchaseId, date: $('rdate').value, note: $('note').value, items: items });
+      $('form').classList.add('hide'); $('done').classList.remove('hide');
+      $('doneTitle').textContent = 'Return recorded: ' + money(r.total);
+      $('doneText').textContent = r.balance > 0 ? 'You still owe this vendor ' + money(r.balance) + '.'
+        : r.balance < 0 ? 'This vendor now owes you a credit of ' + money(-r.balance) + '. It will be used against your next purchases.' : 'Nothing is owed to this vendor now.';
+      window.scrollTo(0, 0); loadReturns();
+    } catch (e) { toast(e.message); $('save').disabled = false; $('save').textContent = 'Record return'; }
+  };
+
+  async function loadReturns() {
+    const box = $('rlist');
+    try {
+      const list = await api('listPurchaseReturns', { storeId: sid }); box.textContent = '';
+      list.forEach(r => {
+        const row = el('div', undefined, 'row'), l = el('div'), t = el('b', day(r.date) + '  -  ' + r.vendor + (r.ref ? '  -  ' + r.ref : '') + '  -  ' + money(r.total));
+        l.append(t, el('small', r.items + (r.note ? '  |  ' + r.note : '')));
+        const b = el('button', 'Undo', 'ghost'); b.onclick = () => undo(r);
+        row.append(l, b); box.appendChild(row);
+      });
+      if (!list.length) box.textContent = 'No returns yet.';
+    } catch (e) { box.textContent = 'Returns are not set up yet. In Apps Script, run upgradePurchaseReturns once (' + e.message + ')'; }
+  }
+  async function undo(r) {
+    if (!confirm('Undo this return of ' + money(r.total) + '? The goods go back into stock and the vendor balance goes back up.')) return;
+    try { await api('deletePurchaseReturn', { returnId: r.id }); toast('Return undone.'); await loadReturns(); } catch (e) { toast(e.message); }
+  }
+
+  init();
+</script>
+</body>
+</html>
