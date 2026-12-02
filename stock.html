@@ -11,6 +11,8 @@
   option { background: var(--card); color: var(--text); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
   .col button { width: 100%; margin-top: 10px; }
+  .pair { display: flex; gap: 10px; flex-wrap: wrap; }
+  .col .pair button { flex: 1 1 130px; width: auto; }
   .hide { display: none !important; }
   .sp { margin-top: 16px; }
   .btns { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -47,10 +49,13 @@
       <div class="two">
         <div class="col">
           <input id="q" type="text" placeholder="Search product, SKU or vendor" autocomplete="off">
-          <button onclick="location.href='newpurchase.html'">New purchase</button>
+          <div class="pair">
+            <button onclick="location.href='newpurchase.html'">New purchase</button>
+            <button id="prBtn" type="button" onclick="location.href='purchasereturn.html'">Purchase Return</button>
+          </div>
         </div>
         <div class="col">
-          <select id="tabSel"><option value="Purchases">Purchases</option><option value="Stock">Stock</option></select>
+          <select id="tabSel"><option value="Purchases">Purchases</option><option value="Stock">Stock</option><option value="__purchase_return">Purchase Return</option></select>
         </div>
       </div>
     </div>
@@ -79,7 +84,14 @@
   const money = v => v === null || v === undefined ? '' : 'Rs ' + Math.round(Number(v)).toLocaleString('en-PK');
   const day = v => { const d = new Date(v); return v && !isNaN(d) ? d.toISOString().slice(0, 10) : ''; };
 
-  function drawTabs() { const s = $('tabSel'); s.value = tab; s.onchange = () => { tab = s.value; load(); }; }
+  // Purchases / Stock / Purchase Return: the third choice opens the return form
+  function drawTabs() {
+    const s = $('tabSel'); s.value = tab;
+    s.onchange = () => {
+      if (s.value === '__purchase_return') { s.value = tab; location.href = 'purchasereturn.html'; return; }
+      tab = s.value; load();
+    };
+  }
 
   async function load() {
     $('err').textContent = '';
@@ -134,12 +146,24 @@
       rows.forEach(p => {
         const it = el('div', undefined, 'item'), row = el('div', undefined, 'row'), left = el('div');
         left.append(el('b', p.vendor + (p.ref ? '  |  ' + p.ref : '')), el('small', day(p.date)), el('small', p.items));
+        if (p.returned) left.appendChild(el('small', 'Returned to vendor: ' + money(p.returned)));
         if (p.note) left.appendChild(el('small', 'Note: ' + p.note));
         const rt = el('div'); rt.style.textAlign = 'right'; rt.appendChild(el('b', money(p.total)));
+        if (p.total !== null) {   // users who may not see cost cannot delete purchases
+          const del = el('button', 'Delete', 'ghost'); del.style.cssText = 'display:block;margin:8px 0 0 auto;padding:4px 12px;font-size:.8rem';
+          del.onclick = () => delPurchase(p); rt.appendChild(del);
+        }
         row.append(left, rt); it.appendChild(row); box.appendChild(it);
       });
       if (!rows.length) box.textContent = purchases.length ? 'No match.' : 'No purchases yet. Tap "New purchase".';
     }
+  }
+
+  // Delete a purchase made by mistake (the server refuses it when stock from it was already sold, adjusted or returned)
+  async function delPurchase(p) {
+    if (!confirm('Delete the purchase from ' + p.vendor + (p.ref ? ' (' + p.ref + ')' : '') + ' of ' + money(p.total) + '?\nIts stock is removed. This only works if none of its stock was sold, adjusted or returned.')) return;
+    try { await api('deletePurchase', { purchaseId: p.PurchaseID }); toast('Purchase deleted.'); purchases = null; stock = null; await load(); }
+    catch (e) { toast(e.message); }
   }
 
   let adjBatch = null;
