@@ -149,8 +149,10 @@
         if (p.returned) left.appendChild(el('small', 'Returned to vendor: ' + money(p.returned)));
         if (p.note) left.appendChild(el('small', 'Note: ' + p.note));
         const rt = el('div'); rt.style.textAlign = 'right'; rt.appendChild(el('b', money(p.total)));
-        if (p.total !== null) {   // users who may not see cost cannot delete purchases
-          const del = el('button', 'Delete', 'ghost'); del.style.cssText = 'display:block;margin:8px 0 0 auto;padding:4px 12px;font-size:.8rem';
+        if (p.total !== null) {   // users who may not see cost cannot edit or delete purchases
+          const ed = el('button', 'Edit', 'ghost'); ed.style.cssText = 'display:block;margin:8px 0 0 auto;padding:4px 12px;font-size:.8rem';
+          ed.onclick = () => { location.href = 'newpurchase.html?edit=' + encodeURIComponent(p.PurchaseID); }; rt.appendChild(ed);
+          const del = el('button', 'Delete', 'ghost'); del.style.cssText = 'display:block;margin:6px 0 0 auto;padding:4px 12px;font-size:.8rem';
           del.onclick = () => delPurchase(p); rt.appendChild(del);
         }
         row.append(left, rt); it.appendChild(row); box.appendChild(it);

@@ -26,6 +26,7 @@
                  color: var(--text); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-weight: 500; font-size: .92rem; }
   .addrow { margin-top: 10px; }
   .total { text-align: right; font-size: 15pt; font-weight: 700; margin-top: 16px; }
+  small.info { display: block; margin-top: 6px; color: var(--muted); }
   @media (max-width: 700px) {
     .two { grid-template-columns: 1fr; }
     .ihead { display: none; }
@@ -38,7 +39,7 @@
 </head>
 <body>
 <header>
-  <div class="who"><b>New purchase</b><small id="sub"></small></div>
+  <div class="who"><b id="ttl">New purchase</b><small id="sub"></small></div>
   <button class="ghost" onclick="location.href='stock.html'">Stock</button>
 </header>
 
@@ -51,7 +52,7 @@
   </div>
   <div class="card hide" id="done">
     <h2 id="doneTitle"></h2><p class="muted" id="doneText"></p>
-    <div class="btns"><button onclick="location.reload()">Another purchase</button>
+    <div class="btns"><button id="again" onclick="location.reload()">Another purchase</button>
       <button class="ghost" onclick="location.href='stock.html'">View stock</button></div>
   </div>
 
@@ -66,11 +67,13 @@
         <label>Note (optional)</label><input id="note" type="text" autocomplete="off">
       </div>
     </div>
+    <small class="info hide" id="lockInfo"></small>
 
     <div class="h12" style="margin-top:22px">Items</div>
     <div class="ihead"><div>Product</div><div>Batch No</div><div>Qty</div><div>Cost price</div><div>Expiry (optional)</div><div style="text-align:right">Amount</div><div></div></div>
     <div id="rows"></div>
     <button class="ghost addrow" id="addRow">+ Add item</button>
+    <small class="info">Batch no, cost price and expiry are filled in from the last purchase of the same product. Change them only when something is new. If the cost changes, use a new batch no.</small>
     <div class="total">Total: <span id="tot">Rs 0</span></div>
     <div class="btns"><button id="save" disabled>Save purchase</button></div>
   </div>
@@ -83,12 +86,14 @@
   if (!Store.token || !can('purchases')) location.replace('app.html');
   const $ = id => document.getElementById(id);
   const sid = Store.storeId;
-  let P = [], rows = [];
+  const editId = new URLSearchParams(location.search).get('edit') || '';
+  let P = [], rows = [], LAST = {};   // LAST = batch no, cost and expiry of the latest purchase of each product
 
   function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 3500); }
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
   const n = v => { const x = parseFloat(v); return isNaN(x) ? 0 : x; };
   const money = v => 'Rs ' + Number(v || 0).toLocaleString('en-PK', { maximumFractionDigits: 2 });
+  const ymd = v => { const d = new Date(v); return v && !isNaN(d) ? d.toLocaleDateString('en-CA') : ''; };
 
   async function init() {
     if (!sid) { $('nostore').classList.remove('hide'); return; }
@@ -99,63 +104,103 @@
     P = L.products.filter(p => p.StoreID === sid);
     (L.vendors || []).forEach(v => { const o = el('option', v.VendorName); o.value = v.VendorID; $('vendor').appendChild(o); });
     if (!(L.vendors || []).length) $('err').textContent = 'No vendors yet. Add one in Setup Lists first.';
+    try { LAST = await api('getLastPurchaseInfo', { storeId: sid }) || {}; } catch (e) { LAST = {}; }   // the form still works without it
     $('pdate').value = new Date().toLocaleDateString('en-CA');
+    if (editId) { await loadForEdit(); return; }
     $('sheet').classList.remove('hide'); addRow(); $('save').disabled = false;
   }
 
-  function addRow() {
-    const r = { pid: '', desc: '', batch: '', qty: 1, cost: '', exp: '' }; rows.push(r);
+  /* ---------- Edit an existing purchase ---------- */
+  async function loadForEdit() {
+    let o;
+    try { o = await api('getPurchaseForEdit', { purchaseId: editId }); } catch (e) { $('err').textContent = e.message; return; }
+    if (o.storeId !== sid) {
+      $('nostore').querySelector('h2').textContent = 'Switch store first';
+      $('nostore').querySelector('p').textContent = 'This purchase belongs to another store. Select that store on the dashboard, then edit it.';
+      $('nostore').classList.remove('hide'); return;
+    }
+    $('ttl').textContent = 'Edit purchase'; $('save').textContent = 'Save changes'; $('again').textContent = 'Back to stock';
+    $('again').onclick = () => location.href = 'stock.html';
+    if (!Array.from($('vendor').options).some(x => x.value === o.vendorId)) { const x = el('option', 'Current vendor'); x.value = o.vendorId; $('vendor').appendChild(x); }
+    $('vendor').value = o.vendorId; $('ref').value = o.invoiceRef; $('pdate').value = ymd(o.date); $('note').value = o.note;
+    if (o.touched) {
+      $('vendor').disabled = true; $('pdate').disabled = true;
+      $('lockInfo').textContent = 'Stock from this purchase was already used (sold, adjusted or returned). The vendor and date cannot be changed, and used batches keep their product and cost. Quantities cannot go below what was used.';
+      $('lockInfo').classList.remove('hide');
+    }
+    rows = []; $('rows').textContent = '';
+    o.items.forEach(i => addRow({ id: i.batchId, pid: i.productId, desc: i.name, batch: i.batchNo, qty: i.qty, cost: i.cost, exp: ymd(i.expiry), touched: i.touched, used: i.used }));
+    if (!rows.length) addRow();
+    total(); $('sheet').classList.remove('hide'); $('save').disabled = false;
+  }
+
+  function addRow(init) {
+    const r = Object.assign({ id: '', pid: '', desc: '', batch: '', qty: 1, cost: '', exp: '', touched: false, used: 0, auto: false }, init || {}); rows.push(r);
     const d = el('div', undefined, 'irow');
     const cell = (cls, label) => { const c = el('div', undefined, 'cell ' + cls); c.dataset.l = label; d.appendChild(c); return c; };
     const inp = (parent, type) => { const i = el('input'); i.type = type || 'text'; i.autocomplete = 'off'; parent.appendChild(i); return i; };
 
     const cD = cell('desc', 'Product'), iD = inp(cD); iD.placeholder = 'Type product name'; const sug = el('div', undefined, 'sugg hide'); cD.appendChild(sug);
     const iB = inp(cell('batch', 'Batch No'));
-    const iQ = inp(cell('qty', 'Qty')); iQ.inputMode = 'numeric'; iQ.value = 1;
+    const iQ = inp(cell('qty', 'Qty')); iQ.inputMode = 'numeric';
     const iC = inp(cell('cost', 'Cost price')); iC.inputMode = 'decimal';
     const iE = inp(cell('exp', 'Expiry (optional)'), 'date');
     const amt = el('div', '0', 'amt'); cell('amt', 'Amount').appendChild(amt);
     const rm = el('button', 'x', 'ghost rm'); cell('x', '').appendChild(rm);
+    iD.value = r.desc; iB.value = r.batch; iQ.value = r.qty; iC.value = r.cost; iE.value = r.exp;
+    if (r.touched) { iD.disabled = true; iC.disabled = true; rm.disabled = true; }   // stock from this batch was used: product and cost stay, the batch cannot be removed
 
     const refresh = () => { amt.textContent = money(r.qty * n(r.cost)); total(); };
+    refresh();
+    // fills batch no, cost and expiry from the product's last purchase (only while the fields are empty or still hold an earlier fill)
+    const fillLast = () => {
+      const l = LAST[r.pid]; if (!l) return;
+      if (r.auto || (!iB.value.trim() && iC.value === '' && !iE.value)) {
+        iB.value = l.batchNo; iC.value = l.cost; iE.value = ymd(l.expiry);
+        r.batch = iB.value; r.cost = iC.value; r.exp = iE.value; r.auto = true; refresh();
+      }
+    };
     iD.oninput = () => {
       r.pid = ''; r.desc = iD.value; sug.textContent = '';
       const q = iD.value.trim().toLowerCase();
       const list = q ? P.filter(p => (p.ProductName + ' ' + (p.SKU || '')).toLowerCase().indexOf(q) > -1).slice(0, 6) : [];
       list.forEach(p => {
         const b = el('button', p.ProductName + (p.SKU ? '  (' + p.SKU + ')' : '')); b.type = 'button';
-        b.addEventListener('pointerdown', e => { e.preventDefault(); r.pid = p.ProductID; r.desc = p.ProductName; iD.value = p.ProductName; sug.classList.add('hide'); });
+        b.addEventListener('pointerdown', e => { e.preventDefault(); r.pid = p.ProductID; r.desc = p.ProductName; iD.value = p.ProductName; sug.classList.add('hide'); fillLast(); });
         sug.appendChild(b);
       });
       sug.classList.toggle('hide', !list.length);
     };
     iD.onblur = () => setTimeout(() => sug.classList.add('hide'), 200);
-    iB.oninput = () => r.batch = iB.value;
+    iB.oninput = () => { r.batch = iB.value; r.auto = false; };
     iQ.oninput = () => { r.qty = Math.max(0, Math.floor(n(iQ.value))); refresh(); };
-    iC.oninput = () => { r.cost = iC.value; refresh(); };
-    iE.oninput = () => r.exp = iE.value;
+    iC.oninput = () => { r.cost = iC.value; r.auto = false; refresh(); };
+    iE.oninput = () => { r.exp = iE.value; r.auto = false; };
     rm.onclick = () => { rows.splice(rows.indexOf(r), 1); d.remove(); if (!rows.length) addRow(); total(); };
     $('rows').appendChild(d);
   }
-  $('addRow').onclick = addRow;
+  $('addRow').onclick = () => addRow();
   function total() { $('tot').textContent = money(rows.reduce((a, r) => a + r.qty * n(r.cost), 0)); }
 
   $('save').onclick = async () => {
     if (!$('vendor').value) return toast('Choose a vendor.');
-    const filled = rows.filter(r => r.pid || r.desc.trim() || r.batch.trim());
+    const filled = rows.filter(r => r.pid || r.desc.trim() || String(r.batch).trim());
     if (!filled.length) return toast('Add at least one item.');
     const bad = filled.findIndex(r => !r.pid);
     if (bad > -1) return toast('Item ' + (bad + 1) + ': pick the product from the suggestions list.');
+    const low = filled.findIndex(r => r.id && r.qty < r.used);
+    if (low > -1) return toast('Item ' + (low + 1) + ': ' + filled[low].used + ' units were already used, so the quantity cannot be below ' + filled[low].used + '.');
     $('save').disabled = true; $('save').textContent = 'Saving...';
     try {
-      const r = await api('createPurchase', {
-        storeId: sid, vendorId: $('vendor').value, invoiceRef: $('ref').value, date: $('pdate').value, note: $('note').value,
-        items: filled.map(x => ({ productId: x.pid, batchNo: x.batch, qty: x.qty, cost: x.cost, expiry: x.exp }))
+      const r = await api(editId ? 'updatePurchase' : 'createPurchase', {
+        purchaseId: editId, storeId: sid, vendorId: $('vendor').value, invoiceRef: $('ref').value, date: $('pdate').value, note: $('note').value,
+        items: filled.map(x => ({ batchId: x.id || undefined, productId: x.pid, batchNo: x.batch, qty: x.qty, cost: x.cost, expiry: x.exp }))
       });
       $('sheet').classList.add('hide'); $('done').classList.remove('hide');
-      $('doneTitle').textContent = 'Purchase saved'; $('doneText').textContent = 'Total ' + money(r.total) + '. The items are now in stock as new batches.';
+      $('doneTitle').textContent = editId ? 'Purchase updated' : 'Purchase saved';
+      $('doneText').textContent = 'Total ' + money(r.total) + (editId ? '. Stock and the vendor balance are updated.' : '. The items are now in stock as new batches.');
       window.scrollTo(0, 0);
-    } catch (e) { toast(e.message); $('save').disabled = false; $('save').textContent = 'Save purchase'; }
+    } catch (e) { toast(e.message); $('save').disabled = false; $('save').textContent = editId ? 'Save changes' : 'Save purchase'; }
   };
 
   init();
