@@ -46,6 +46,7 @@
 
   <div id="main" class="hide">
     <div class="chips" id="tabs"></div>
+    <div class="btns" style="margin:-4px 0 12px"><button class="ghost" id="xls" type="button">Download Excel</button><button class="ghost" id="prn" type="button">Print</button></div>
 
     <!-- Receivables -->
     <div id="recv">
@@ -86,11 +87,12 @@
 
 <script src="config.js"></script>
 <script src="api.js"></script>
+<script src="export.js"></script>
 <script>
   if (!Store.token || !can('payments')) location.replace('app.html');
   const $ = id => document.getElementById(id);
   const sid = Store.storeId;
-  let tab = 'Receivables', recv = [], accounts = [], cur = null, selO = new Set(), selR = new Set(), acct = '';
+  let tab = 'Receivables', recv = [], accounts = [], cur = null, selO = new Set(), selR = new Set(), acct = '', hist = [];
 
   function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 4000); }
   function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
@@ -102,6 +104,7 @@
     if (!sid) { $('nostore').classList.remove('hide'); return; }
     $('main').classList.remove('hide'); $('sub').textContent = Store.storeName;
     $('rdate').value = new Date().toLocaleDateString('en-CA');
+    if (!can('export')) $('xls').classList.add('hide');
     try { accounts = (await api('getLists', { storeId: sid })).accounts || []; } catch (e) { $('err').textContent = e.message; }
     drawTabs(); await loadRecv();
   }
@@ -233,7 +236,7 @@
   async function loadHist() {
     const box = $('hlist'); box.textContent = 'Loading...';
     try {
-      const rows = await api('listRemittances', { storeId: sid }); box.textContent = '';
+      const rows = await api('listRemittances', { storeId: sid }); hist = rows; box.textContent = '';
       if (!rows.length) box.textContent = 'No payments recorded yet.';
       rows.forEach(r => {
         const d = el('div', undefined, 'row'), l = el('div'), rt = el('div'); rt.style.textAlign = 'right';
@@ -244,6 +247,36 @@
       });
     } catch (e) { box.textContent = e.message; }
   }
+
+  /* ---------- Excel and print ---------- */
+  // Receivables tab: the courier you are looking at (waiting orders, then return charges as minus). Payments tab: the history list.
+  function exportSet() {
+    const r2 = v => Math.round(v * 100) / 100;
+    if (tab === 'Payments') {
+      if (!hist.length) return null;
+      const rows = hist.map(r => ({ date: day(r.date), courier: r.courier, account: r.account, orders: r.orders, ordersTotal: r.ordersTotal, charges: r.charges, received: r.received, difference: r.difference, note: r.note || '' }));
+      return { what: 'courier payments', title: 'Courier Payments - ' + Store.storeName, sheet: 'Payments', file: 'courier-payments-' + Store.storeName, landscape: true, rows: rows,
+        total: { courier: 'Total received', received: r2(rows.reduce((a, r) => a + r.received, 0)) },
+        cols: [{ l: 'Date', k: 'date' }, { l: 'Courier', k: 'courier' }, { l: 'Received in', k: 'account' }, { l: 'Orders', k: 'orders', num: 1 }, { l: 'COD total (Rs)', k: 'ordersTotal', num: 1 },
+               { l: 'Charges deducted (Rs)', k: 'charges', num: 1 }, { l: 'Received (Rs)', k: 'received', num: 1 }, { l: 'Difference (Rs)', k: 'difference', num: 1 }, { l: 'Note', k: 'note' }] };
+    }
+    const c = bucket(); if (!c) return null;
+    const rows = c.orders.map(o => ({ invoice: o.invoiceNo, customer: o.customer, cn: o.cn, date: day(o.delivered), age: o.age, cod: o.cod, charge: o.charge, net: r2(o.cod - o.charge) }))
+      .concat(c.returns.map(o => ({ invoice: o.invoiceNo + ' (return)', customer: o.customer, cn: o.cn, date: day(o.date), age: '', cod: '', charge: o.charge, net: -o.charge })));
+    return { what: 'courier receivables', title: 'Courier Receivables - ' + c.name + ' - ' + Store.storeName, sheet: 'Receivables', file: 'receivables-' + c.name + '-' + Store.storeName, landscape: true, rows: rows,
+      total: { customer: 'Expected from ' + c.name, cod: r2(rows.reduce((a, r) => a + (Number(r.cod) || 0), 0)), charge: r2(rows.reduce((a, r) => a + r.charge, 0)), net: r2(rows.reduce((a, r) => a + r.net, 0)) },
+      cols: [{ l: 'Invoice', k: 'invoice' }, { l: 'Customer', k: 'customer' }, { l: 'CN', k: 'cn' }, { l: 'Delivered / returned', k: 'date' }, { l: 'Days waiting', k: 'age', num: 1 },
+             { l: 'COD (Rs)', k: 'cod', num: 1 }, { l: 'Courier charge (Rs)', k: 'charge', num: 1 }, { l: 'Net (Rs)', k: 'net', num: 1 }] };
+  }
+  async function runExport(btn, mode) {
+    const set = exportSet();
+    if (!set) return toast(tab === 'Payments' ? 'No payments to export yet.' : 'Nothing is waiting for payment.');
+    btn.disabled = true;
+    try { await (mode === 'xls' ? Exporter.excel(set) : Exporter.print(set)); } catch (e) { toast(e.message); }
+    btn.disabled = false;
+  }
+  $('xls').onclick = () => runExport($('xls'), 'xls');
+  $('prn').onclick = () => runExport($('prn'), 'prn');
 
   init();
 </script>
