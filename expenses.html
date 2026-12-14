@@ -51,7 +51,7 @@
       <label style="margin-top:0">Month</label><input id="mon" type="month">
       <div class="sum sp" id="sum"></div>
       <p class="muted" id="lockMsg"></p>
-      <div class="btns"><button id="add">Add expense</button><button class="ghost" id="prn">Print statement</button><button class="ghost hide" id="pdf">Download PDF</button></div>
+      <div class="btns"><button id="add">Add expense</button><button class="ghost" id="prn">Print statement</button><button class="ghost hide" id="xls">Download Excel</button><button class="ghost hide" id="pdf">Download PDF</button></div>
     </div>
 
     <div class="card hide sp" id="form">
@@ -74,6 +74,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <script src="config.js"></script>
 <script src="api.js"></script>
+<script src="export.js"></script>
 <script>
   if (!Store.token || !can('expenses')) location.replace('app.html');
   const $ = id => document.getElementById(id);
@@ -183,6 +184,26 @@
     setTimeout(() => window.print(), 150);
   };
   $('pdf').classList.toggle('hide', !can('export'));
+  $('xls').classList.toggle('hide', !can('export'));
+
+  // Excel: automatic courier lines, your expenses, then the three totals (amounts are numbers)
+  $('xls').onclick = async () => {
+    if (!data) return toast('Wait for the list to load.');
+    const blank = { date: '', expense: '', group: '', account: '', source: '', note: '', amount: '' }, rows = [];
+    (data.auto || []).forEach(a => rows.push(Object.assign({}, blank, { expense: a.label, group: a.group, account: 'Automatic', amount: a.amount })));
+    data.rows.forEach(r => rows.push({ date: day(r.date), expense: r.type, group: r.group, account: r.account, source: r.source || '', note: (r.shared ? 'Shared. ' : '') + r.note, amount: r.amount }));
+    if (!rows.length) return toast('No expenses in this month.');
+    rows.push(Object.assign({}, blank, { expense: 'Direct expenses', amount: data.direct }), Object.assign({}, blank, { expense: 'Indirect expenses', amount: data.indirect }),
+      Object.assign({}, blank, { expense: 'Total', amount: data.total }));
+    $('xls').disabled = true;
+    try {
+      await Exporter.excel({ what: 'expenses statement', file: 'expenses-' + Store.storeName + '-' + $('mon').value, sheet: 'Expenses', rows: rows,
+        cols: [{ l: 'Date', k: 'date' }, { l: 'Expense', k: 'expense' }, { l: 'Group', k: 'group' }, { l: 'Paid from', k: 'account' },
+               { l: 'Order source', k: 'source' }, { l: 'Note', k: 'note' }, { l: 'Amount (Rs)', k: 'amount' }] });
+    } catch (e) { toast(e.message); }
+    $('xls').disabled = false;
+  };
+
   $('pdf').onclick = async () => {
     if (!data) return toast('Wait for the list to load.');
     if (typeof html2pdf === 'undefined') return toast('PDF library did not load. Check your internet.');
