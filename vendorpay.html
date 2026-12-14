@@ -55,13 +55,17 @@
     <div class="tw sp" id="lbody"></div>
   </div>
 
-  <div class="card sp"><div id="list">Loading...</div><p class="muted" id="foot"></p></div>
+  <div class="card sp">
+    <div class="btns" style="margin-bottom:8px"><button class="ghost" id="xls" type="button">Download Excel</button><button class="ghost" id="prn" type="button">Print</button></div>
+    <div id="list">Loading...</div><p class="muted" id="foot"></p>
+  </div>
 </main>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="api.js"></script>
+<script src="export.js"></script>
 <script>
   if (!Store.token || !can('payments')) location.replace('app.html');
   const $ = id => document.getElementById(id);
@@ -103,6 +107,28 @@
     if (!vendors.length) box.textContent = 'No vendors yet. Add them in Setup Lists, then enter purchases.';
     $('foot').textContent = vendors.length ? 'Total you owe: ' + money(owed) : '';
   }
+
+  /* ---------- Payables: Excel and print ---------- */
+  function payablesSet() {
+    const rows = vendors.map(v => {
+      const nd = v.outstanding.filter(o => o.due).sort((a, b) => new Date(a.due) - new Date(b.due))[0];
+      return { name: v.name, phone: v.phone, terms: v.terms, balance: v.balance, opening: v.openingOut, due: nd ? day(nd.due) : '', overdue: v.overdue ? 'Yes' : '' };
+    });
+    const owed = Math.round(vendors.reduce((a, v) => a + (v.balance > 0 ? v.balance : 0), 0) * 100) / 100;
+    return { what: 'vendor payables', title: 'Vendor Payables - ' + Store.storeName, sub: 'Balance in minus = advance paid to the vendor', sheet: 'Payables',
+      file: 'payables-' + Store.storeName, rows: rows, total: { name: 'Total you owe', balance: owed },
+      cols: [{ l: 'Vendor', k: 'name' }, { l: 'Phone', k: 'phone' }, { l: 'Terms', k: 'terms' }, { l: 'Balance (Rs)', k: 'balance', num: 1 },
+        { l: 'Opening balance unpaid (Rs)', k: 'opening', num: 1 }, { l: 'Oldest due', k: 'due' }, { l: 'Overdue', k: 'overdue' }] };
+  }
+  async function runExport(btn, mode) {
+    if (!vendors.length) return toast('Nothing to export yet.');
+    btn.disabled = true;
+    try { await (mode === 'xls' ? Exporter.excel(payablesSet()) : Exporter.print(payablesSet())); } catch (e) { toast(e.message); }
+    btn.disabled = false;
+  }
+  $('xls').onclick = () => runExport($('xls'), 'xls');
+  $('prn').onclick = () => runExport($('prn'), 'prn');
+  if (!can('export')) $('xls').classList.add('hide');
 
   /* ---------- Pay ---------- */
   function openPay(v) {
