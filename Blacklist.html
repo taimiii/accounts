@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Blacklist</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .hide { display: none !important; } .sp { margin-top: 16px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; } .btns button { margin-top: 12px; flex: 1 1 130px; }
+  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .row:last-child { border-bottom: 0; } .row > div:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .row small { display: block; color: var(--muted); }
+  .tag { font-size: .72rem; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); margin-left: 6px; }
+  .tag.bad { color: var(--err); border-color: var(--err); }
+  .chk { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; color: var(--text); font-size: 1rem; font-weight: 400; }
+  input[type=checkbox] { width: auto; }
+  .info { margin-top: 6px; font-size: .88rem; color: var(--muted); min-height: 1.2em; }
+</style>
+</head>
+<body>
+<header>
+  <div class="who"><b>Blacklist</b><small id="sub"></small></div>
+  <button class="ghost" onclick="location.href='app.html'">Back</button>
+</header>
+
+<main class="wrap">
+  <p class="err" id="err"></p>
+  <div class="card hide" id="nostore">
+    <h2>Select a store first</h2>
+    <p class="muted">The blacklist belongs to one company. Choose your working company on the dashboard.</p>
+    <div class="btns"><button onclick="location.href='app.html'">Go to dashboard</button></div>
+  </div>
+
+  <div id="main" class="hide">
+    <div class="card hide" id="addCard">
+      <h2>Block a number</h2>
+      <p class="muted">An order from a blacklisted number is marked HIGH RISK and needs a reason before it can be saved.</p>
+      <label>Mobile number</label><input id="ph" type="text" inputmode="tel" placeholder="03001234567" autocomplete="off">
+      <div class="info" id="info"></div>
+      <label>Reason</label><input id="why" type="text" placeholder="e.g. refused 3 parcels, fake orders" autocomplete="off">
+      <label class="chk hide" id="allWrap"><input type="checkbox" id="allCo"> Block in all my companies</label>
+      <div class="btns"><button id="add">Add to blacklist</button></div>
+    </div>
+
+    <div class="card sp">
+      <input id="q" type="text" placeholder="Search number, name or reason" autocomplete="off">
+      <div id="list" class="sp">Loading...</div>
+    </div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script>
+  if (!Store.token || !(can('customers') || can('customers_view'))) location.replace('app.html');
+  const $ = id => document.getElementById(id);
+  const sid = Store.storeId, canEdit = can('customers');
+  let rows = [], canAll = false, seq = 0;
+
+  function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 4000); }
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+  const day = v => { const d = new Date(v); return v && !isNaN(d) ? d.toLocaleDateString('en-CA') : ''; };
+
+  async function load() {
+    $('err').textContent = '';
+    try { const r = await api('listBlacklist', { storeId: sid }); rows = r.rows; canAll = !!r.canAll; }
+    catch (e) { $('err').textContent = e.message; $('list').textContent = ''; return; }
+    $('allWrap').classList.toggle('hide', !canAll);
+    render();
+  }
+
+  function render() {
+    const q = $('q').value.trim().toLowerCase(), box = $('list'); box.textContent = '';
+    const list = rows.filter(r => !q || (r.phone + ' ' + r.name + ' ' + r.reason).toLowerCase().indexOf(q) > -1);
+    $('sub').textContent = Store.storeName + '  |  ' + rows.length + ' blocked';
+    list.forEach(r => {
+      const row = el('div', undefined, 'row'), left = el('div'), t = el('b', r.phone + (r.name ? '  -  ' + r.name : ''));
+      if (r.shared) t.append(el('span', 'All companies', 'tag bad'));
+      left.append(t, el('small', r.reason), el('small', 'Added by ' + r.by + (r.at ? ' on ' + day(r.at) : '')));
+      row.appendChild(left);
+      if (canEdit && (!r.shared || canAll)) { const b = el('button', 'Remove', 'ghost'); b.onclick = () => remove(r); row.appendChild(b); }
+      box.appendChild(row);
+    });
+    if (!list.length) box.textContent = rows.length ? 'No match.' : 'No blacklisted numbers yet.';
+  }
+  $('q').addEventListener('input', render);
+
+  async function remove(r) {
+    if (!confirm('Remove ' + r.phone + (r.shared ? ' from ALL companies' : '') + ' from the blacklist?')) return;
+    try { await api('removeBlacklist', { storeId: sid, phone: r.phone, shared: r.shared }); toast('Removed.'); await load(); } catch (e) { toast(e.message); }
+  }
+
+  // Shows who the number is while you type it (your customer list and their order history)
+  $('ph').addEventListener('input', async () => {
+    const digits = $('ph').value.replace(/\D/g, ''), my = ++seq, info = $('info'); info.textContent = '';
+    if (digits.length < 10) return;
+    try {
+      const r = await api('getCustomerByPhone', { storeId: sid, phone: $('ph').value });
+      if (my !== seq) return;
+      if (!r.valid) info.textContent = 'This does not look like a valid mobile number.';
+      else if (r.customer) info.textContent = 'Customer: ' + r.customer.Name + (r.stats ? '  |  ' + r.stats.orders + ' orders, ' + r.stats.returned + ' returned or refused' : '');
+      else info.textContent = 'Not in your customer list.';
+    } catch (e) { /* the lookup is only a help, so a failure is ignored */ }
+  });
+
+  $('add').onclick = async () => {
+    $('add').disabled = true;
+    try {
+      await api('addBlacklist', { storeId: sid, phone: $('ph').value, reason: $('why').value, allCompanies: canAll && $('allCo').checked });
+      toast('Added to the blacklist.'); $('ph').value = ''; $('why').value = ''; $('allCo').checked = false; $('info').textContent = ''; await load();
+    } catch (e) { toast(e.message); }
+    $('add').disabled = false;
+  };
+
+  if (!sid) $('nostore').classList.remove('hide');
+  else { $('main').classList.remove('hide'); $('addCard').classList.toggle('hide', !canEdit); load(); }
+</script>
+</body>
+</html>
