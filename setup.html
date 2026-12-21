@@ -29,6 +29,9 @@
   .sp { margin-top: 16px; }
   .btns { display: flex; gap: 10px; flex-wrap: wrap; }
   .btns button { margin-top: 12px; flex: 1 1 140px; }
+  .woo { margin-top: 18px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .woo .ok { color: var(--ok); font-weight: 600; }
+  input[type=date] { width: 100%; padding: 12px 14px; font-size: 1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); }
   @media (max-width: 520px) {
     .row { flex-direction: column; align-items: stretch; gap: 8px; }
     .acts button { flex: 1; }
@@ -66,6 +69,7 @@
       <button id="save">Save</button>
       <button class="ghost" id="cancel">Cancel</button>
     </div>
+    <div class="woo hide" id="wooBox"></div>
   </div>
 
   <div class="card sp"><div id="list"></div></div>
@@ -78,7 +82,7 @@
   if (!Store.token || !can('users')) location.replace('app.html');
   const $ = id => document.getElementById(id);
   if (!Store.storeId) location.replace('app.html');   // work inside one company
-  let tab = 'Products', data = null, editingId = null, picks = {}, inputs = {};
+  let tab = 'Products', data = null, editingId = null, picks = {}, inputs = {}, wooSeq = 0;
 
   function toast(msg) {
     const t = $('toast'); t.textContent = msg; t.style.display = 'block';
@@ -197,6 +201,48 @@
       i.value = cur === undefined || cur === null ? '' : cur; inputs[f.k] = i; box.appendChild(i);
     });
     $('form').classList.remove('hide'); $('form').scrollIntoView({ behavior: 'smooth' });
+    drawWoo(editingId);
+  }
+
+  /* ---------- WooCommerce connection (Stores only). The keys are sent to the server and never shown again. ---------- */
+  async function drawWoo(storeId) {
+    const box = $('wooBox'), my = ++wooSeq; box.textContent = '';
+    box.classList.toggle('hide', tab !== 'Stores'); if (tab !== 'Stores') return;
+    box.appendChild(el('h2', 'WooCommerce connection'));
+    if (!storeId) { box.appendChild(el('p', 'Save this company first, then open it again with Edit to connect WooCommerce.', 'muted')); return; }
+    let c;
+    try { c = await api('getWooConnection', { storeId: storeId }); } catch (e) { if (my === wooSeq) box.appendChild(el('p', e.message, 'err')); return; }
+    if (my !== wooSeq) return;   // another company was opened while this loaded
+    const day = v => { const d = new Date(v); return v && !isNaN(d) ? d.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''; };
+    if (c.connected) {
+      box.appendChild(el('p', 'Connected to ' + c.url + (c.lastSync ? '  |  last check ' + day(c.lastSync) : ''), 'ok'));
+      box.appendChild(el('p', 'Orders created from ' + c.from + ' onward are imported.', 'muted'));
+    } else box.appendChild(el('p', 'Not connected. In WooCommerce go to Settings > Advanced > REST API > Add key (permission: Read), then paste the details here.', 'muted'));
+    box.appendChild(el('p', c.autoCheck ? 'Automatic check every 15 minutes is ON (emails ' + c.email + ').' : 'Automatic check is OFF. In Apps Script run setupWooCheck once to turn it on.', 'muted'));
+    const f = {}, add = (label, key, type, ph) => {
+      box.appendChild(el('label', label)); const i = el('input'); i.type = type; i.autocomplete = type === 'password' ? 'new-password' : 'off'; if (ph) i.placeholder = ph; f[key] = i; box.appendChild(i);
+    };
+    add('Site address', 'url', 'text', 'https://yourstore.pk'); f.url.value = c.url || '';
+    add('Consumer key', 'key', 'password', c.connected ? 'Leave empty to keep the saved key' : 'ck_...');
+    add('Consumer secret', 'secret', 'password', c.connected ? 'Leave empty to keep the saved secret' : 'cs_...');
+    add('Import orders created from (optional)', 'from', 'date'); f.from.value = c.from || '';
+    const row = el('div', undefined, 'btns'), go = el('button', 'Save & test connection'); row.appendChild(go);
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = 'Testing...';
+      try {
+        const r = await api('saveWooKeys', { storeId: storeId, url: f.url.value, key: f.key.value, secret: f.secret.value, from: f.from.value });
+        toast('Connected. Latest order: ' + r.latest); await drawWoo(storeId);
+      } catch (e) { toast(e.message); go.disabled = false; go.textContent = 'Save & test connection'; }
+    };
+    if (c.connected) {
+      const off = el('button', 'Disconnect', 'ghost');
+      off.onclick = async () => {
+        if (!confirm('Disconnect WooCommerce for this company? New orders will stop coming into the inbox.')) return;
+        try { await api('removeWooKeys', { storeId: storeId }); toast('Disconnected.'); await drawWoo(storeId); } catch (e) { toast(e.message); }
+      };
+      row.appendChild(off);
+    }
+    box.appendChild(row);
   }
 
   $('addBtn').onclick = () => openForm(null);
