@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>WooCommerce Inbox</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .hide { display: none !important; } .sp { margin-top: 16px; }
+  .btns { display: flex; gap: 10px; flex-wrap: wrap; } .btns button { margin-top: 12px; flex: 1 1 130px; }
+  select { width: 100%; padding: 12px; font-size: 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+  option { background: var(--card); color: var(--text); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: end; }
+  .two button { margin-top: 0; }
+  .order { padding: 14px 0; border-bottom: 1px solid var(--line); } .order:last-child { border-bottom: 0; }
+  .order small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+  .order .ln { font-size: .9rem; margin: 2px 0; overflow-wrap: anywhere; }
+  .tag { font-size: .72rem; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); margin-left: 6px; }
+  .tag.Yellow { color: #d97706; border-color: #d97706; } .tag.Red { color: var(--err); border-color: var(--err); }
+  .tag.cod { color: var(--ok); border-color: var(--ok); }
+  .issue { color: var(--err); font-size: .88rem; margin: 4px 0 0; }
+  .risk { color: #d97706; font-size: .85rem; margin: 4px 0 0; }
+  .acts { display: flex; gap: 10px; margin-top: 10px; } .acts button { margin: 0; flex: 1; padding: 10px; }
+  .panel { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 12px; }
+  .panel input[type=text] { width: 100%; }
+  .info { margin: 6px 0 0; font-size: .9rem; color: var(--muted); }
+  @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="who"><b>WooCommerce Inbox</b><small id="sub"></small></div>
+  <button class="ghost" onclick="location.href='orders.html'">Orders</button>
+</header>
+
+<main class="wrap">
+  <p class="err" id="err"></p>
+
+  <div class="card hide" id="nostore">
+    <h2>Select a store first</h2>
+    <p class="muted">The inbox belongs to one company. Choose your working company on the dashboard.</p>
+    <div class="btns"><button onclick="location.href='app.html'">Go to dashboard</button></div>
+  </div>
+
+  <div class="card hide" id="noconn">
+    <h2>WooCommerce is not connected</h2>
+    <p class="muted">Setup Lists > Stores > edit this company > WooCommerce connection. Enter the site address, key and secret.</p>
+    <div class="btns"><button onclick="location.href='setup.html'">Open Setup Lists</button></div>
+  </div>
+
+  <div id="main" class="hide">
+    <div class="card">
+      <div class="two">
+        <div><label>Show</label><select id="statusSel"></select></div>
+        <button id="sync">Check now</button>
+      </div>
+      <p class="info" id="last"></p>
+    </div>
+    <div class="card sp"><div id="list">Loading...</div></div>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script src="api.js"></script>
+<script>
+  if (!Store.token || !can('orders')) location.replace('app.html');
+  const $ = id => document.getElementById(id);
+  const sid = Store.storeId;
+  const STATUSES = ['New', 'Invoiced', 'Skipped', 'Cancelled'];
+  let status = 'New', rows = [], lists = null, counts = {}, open = '';
+
+  function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 4500); }
+  function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+  const money = v => 'Rs ' + Math.round(Number(v || 0)).toLocaleString('en-PK');
+  const when = v => { const d = new Date(v); return v && !isNaN(d) ? d.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''; };
+  function opt(sel, value, label) { const o = el('option', label); o.value = value; sel.appendChild(o); return o; }
+
+  function drawStatus() {
+    const sel = $('statusSel'); sel.textContent = '';
+    STATUSES.forEach(s => opt(sel, s, s + ' (' + (counts[s] || 0) + ')'));
+    sel.value = status;
+  }
+  $('statusSel').onchange = () => { status = $('statusSel').value; open = ''; load(); };
+
+  async function load() {
+    $('err').textContent = '';
+    try {
+      if (!lists) lists = await api('getLists', { storeId: sid });
+      const r = await api('listWooInbox', { storeId: sid, status: status });
+      if (!r.configured) { $('main').classList.add('hide'); $('noconn').classList.remove('hide'); return; }
+      rows = r.rows; counts = r.counts || {};
+      $('last').textContent = r.lastSync ? 'Last check: ' + when(r.lastSync) + '. The app also checks every 15 minutes.' : 'Not checked yet. Tap Check now.';
+      drawStatus(); render();
+    } catch (e) { $('err').textContent = e.message; $('list').textContent = ''; }
+  }
+
+  $('sync').onclick = async () => {
+    $('sync').disabled = true; $('sync').textContent = 'Checking...';
+    try {
+      const r = await api('syncWoo', { storeId: sid });
+      toast(r.added ? r.added + ' new order(s) added.' : 'No new orders.' + (r.alreadyInvoiced ? ' ' + r.alreadyInvoiced + ' already invoiced.' : ''));
+      status = 'New'; await load();
+    } catch (e) { toast(e.message); }
+    $('sync').disabled = false; $('sync').textContent = 'Check now';
+  };
+
+  function render() {
+    $('sub').textContent = Store.storeName + '  |  ' + (counts.New || 0) + ' new';
+    const box = $('list'); box.textContent = '';
+    if (!rows.length) { box.textContent = status === 'New' ? 'No new orders. Tap Check now to look again.' : 'Nothing here.'; return; }
+    rows.forEach(o => {
+      const d = el('div', undefined, 'order'), t = el('b', '#' + o.number + '  ' + (o.name || '-'));
+      if (o.risk && o.risk.level && o.risk.level !== 'Green') t.append(el('span', o.risk.level + ' risk', 'tag ' + o.risk.level));
+      t.append(el('span', o.payment || '', o.cod ? 'tag cod' : 'tag'));
+      d.append(t, el('small', when(o.date) + '  |  ' + o.phone + (o.city ? '  |  ' + o.city : '')), el('small', o.address));
+      o.lines.forEach(l => d.appendChild(el('div', l.qty + ' x ' + l.name + ' @ ' + money(l.unit) + (l.productId ? '' : '   (not matched)'), 'ln')));
+      d.appendChild(el('small', 'Subtotal ' + money(o.subtotal) + (o.discount ? '  |  Discount ' + money(o.discount) : '') + '  |  Delivery ' + money(o.delivery) + '  |  Total ' + money(o.total)));
+      if (o.note) d.appendChild(el('small', 'Customer note: ' + o.note));
+      o.issues.forEach(x => d.appendChild(el('p', x, 'issue')));
+      if (o.risk && o.risk.reasons) o.risk.reasons.forEach(x => d.appendChild(el('p', x, 'risk')));
+      if (o.status === 'New' || o.status === 'Skipped') {
+        const a = el('div', undefined, 'acts');
+        const mk = el('button', 'Create invoice'); mk.onclick = () => { open = open === o.id ? '' : o.id; render(); };
+        const sk = el('button', o.status === 'New' ? 'Skip' : 'Restore', 'ghost'); sk.onclick = () => skip(o);
+        a.append(mk, sk); d.appendChild(a);
+        if (open === o.id) d.appendChild(form(o));
+      }
+      box.appendChild(d);
+    });
+  }
+
+  async function skip(o) {
+    try { await api('skipWooOrder', { storeId: sid, id: o.id, undo: o.status === 'Skipped' }); toast(o.status === 'New' ? 'Order skipped.' : 'Order restored.'); await load(); }
+    catch (e) { toast(e.message); }
+  }
+
+  function form(o) {
+    const p = el('div', undefined, 'panel'), map = {};
+    p.appendChild(el('h2', 'Create invoice ' + o.number));
+    o.lines.forEach((l, i) => {
+      if (l.productId) return;
+      p.appendChild(el('label', 'Product for "' + l.name + '" *'));
+      const s = el('select'); opt(s, '', 'Choose product...');
+      (lists.products || []).forEach(x => opt(s, x.ProductID, x.ProductName + (x.SKU ? ' (' + x.SKU + ')' : '')));
+      s.onchange = () => { map[i] = s.value; }; p.appendChild(s);
+    });
+    p.appendChild(el('label', 'Billing terms'));
+    const terms = el('select'); ['Cash On Delivery', 'Advanced Cash'].forEach(x => opt(terms, x, x)); terms.value = o.suggestedTerms; p.appendChild(terms);
+    const advBox = el('div'); p.appendChild(advBox);
+    const adv = el('input'); adv.type = 'text'; adv.inputMode = 'decimal'; adv.autocomplete = 'off'; adv.value = o.total;
+    const acc = el('select'); opt(acc, '', 'Choose account...'); (lists.accounts || []).forEach(a => opt(acc, a.AccountID, a.AccountName));
+    advBox.append(el('label', 'Advance received, Rs'), adv, el('label', 'Received in account *'), acc);
+    const showAdv = () => advBox.classList.toggle('hide', terms.value !== 'Advanced Cash'); terms.onchange = showAdv; showAdv();
+
+    p.appendChild(el('label', 'Courier (optional)'));
+    const cr = el('select'); opt(cr, '', 'Not set yet'); (lists.couriers || []).forEach(c => opt(cr, c.CourierID, c.CourierName)); p.appendChild(cr);
+    p.appendChild(el('label', 'Order source'));
+    const so = el('select'); opt(so, '', 'Not set'); (lists.sources || []).forEach(c => opt(so, c.SourceID, c.SourceName));
+    const web = (lists.sources || []).find(c => /website/i.test(c.SourceName)); if (web) so.value = web.SourceID; p.appendChild(so);
+
+    let why = null;
+    if (o.risk && o.risk.level === 'Red') { p.appendChild(el('label', 'HIGH RISK: reason to continue *')); why = el('input'); why.type = 'text'; why.autocomplete = 'off'; p.appendChild(why); }
+
+    const b = el('div', undefined, 'btns'), ok = el('button', 'Create invoice'), no = el('button', 'Close', 'ghost');
+    no.onclick = () => { open = ''; render(); };
+    ok.onclick = async () => {
+      ok.disabled = true;
+      try {
+        const r = await api('createWooInvoice', { storeId: sid, id: o.id, billingTerms: terms.value, advance: adv.value, advanceAccountId: acc.value,
+          courierId: cr.value, sourceId: so.value, map: map, overrideReason: why ? why.value : '' });
+        toast('Invoice ' + r.invoiceNo + ' created.'); open = ''; await load();
+      } catch (e) { toast(e.message); ok.disabled = false; }
+    };
+    b.append(ok, no); p.appendChild(b);
+    return p;
+  }
+
+  if (!sid) $('nostore').classList.remove('hide');
+  else { $('main').classList.remove('hide'); drawStatus(); load(); }
+</script>
+</body>
+</html>
