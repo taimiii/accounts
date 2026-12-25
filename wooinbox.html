@@ -115,7 +115,7 @@
       if (o.risk && o.risk.level && o.risk.level !== 'Green') t.append(el('span', o.risk.level + ' risk', 'tag ' + o.risk.level));
       t.append(el('span', o.payment || '', o.cod ? 'tag cod' : 'tag'));
       d.append(t, el('small', when(o.date) + '  |  ' + o.phone + (o.city ? '  |  ' + o.city : '')), el('small', o.address));
-      o.lines.forEach(l => d.appendChild(el('div', l.qty + ' x ' + l.name + ' @ ' + money(l.unit) + (l.productId ? '' : '   (not matched)'), 'ln')));
+      o.lines.forEach(l => d.appendChild(el('div', l.qty + ' x ' + l.name + ' @ ' + money(l.unit) + '', 'ln')));
       d.appendChild(el('small', 'Subtotal ' + money(o.subtotal) + (o.discount ? '  |  Discount ' + money(o.discount) : '') + '  |  Delivery ' + money(o.delivery) + '  |  Total ' + money(o.total)));
       if (o.note) d.appendChild(el('small', 'Customer note: ' + o.note));
       o.issues.forEach(x => d.appendChild(el('p', x, 'issue')));
