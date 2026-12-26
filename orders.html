@@ -100,11 +100,12 @@
         el('small', day(o.OrderDate) + '  |  ' + storeName(o.StoreID)),
         el('small', (o.Customer || '-') + '  |  ' + (o.Phone || '')),
         el('small', o.Items || ''),
-        el('small', 'Total ' + money(o.Total) + (o.Delivery ? ' (incl. delivery ' + money(o.Delivery) + ')' : '') + (o.Advance ? '  |  Advance ' + money(o.Advance) : '') + '  |  COD ' + money(o.COD) + (o.DeliveredDate ? '  |  Courier charge ' + money(o.Charge) : '') + (o.CN ? '  |  CN ' + o.CN : '') + (o.CourierID ? '  |  ' + courierName(o.CourierID) : '')));
+        el('small', 'Total ' + money(o.Total) + (o.Delivery ? ' (incl. delivery ' + money(o.Delivery) + ')' : '') + (o.Advance ? '  |  Advance ' + money(o.Advance) : '') + (o.AdvanceRefunded ? '  |  Refunded ' + money(o.AdvanceRefunded) : '') + '  |  COD ' + money(o.COD) + (o.DeliveredDate ? '  |  Courier charge ' + money(o.Charge) : '') + (o.CN ? '  |  CN ' + o.CN : '') + (o.CourierID ? '  |  ' + courierName(o.CourierID) : '')));
       // one combo box with the actions that apply to this invoice
       const sel = el('select', undefined, 'act');
       const opts = [['', 'Actions'], ['invoice', 'Invoice'], ['edit', 'Edit']];
       if (can('delete_orders') && ['Invoiced', 'Dispatched', 'Cancelled', 'Delivered'].indexOf(o.Status) > -1) opts.push(['delete', 'Delete']);
+      if (can('payments') && ['Cancelled', 'Refused', 'Returned'].indexOf(o.Status) > -1 && o.Advance > 0) opts.push(o.AdvanceRefunded > 0 ? ['unrefund', 'Undo advance refund'] : ['refund', 'Refund advance']);
       (NEXT[o.Status] || []).forEach(to => opts.push(['to:' + to, to === 'Dispatched' ? 'Dispatch' : to === 'Cancelled' ? 'Cancel' : to]));
       opts.forEach(x => { const op = el('option', x[1]); op.value = x[0]; sel.appendChild(op); });
       sel.onchange = async () => {
@@ -114,7 +115,9 @@
         else if (v === 'delete') {
           if (!confirm('Delete invoice ' + o.InvoiceNo + ' (' + o.Customer + ', ' + money(o.Total) + ')?' + (o.Status === 'Delivered' ? '\nIts stock will be put back.' : '') + '\nThis cannot be undone.')) return;
           try { await api('deleteOrder', { orderId: o.OrderID }); toast('Invoice ' + o.InvoiceNo + ' deleted.'); await load(); } catch (e) { toast(e.message); }
-        } else openAction(o, v.slice(3));
+        } else if (v === 'refund') openRefund(o);
+        else if (v === 'unrefund') undoRefund(o);
+        else openAction(o, v.slice(3));
       };
       const right = el('div'); right.appendChild(sel);
       row.append(left, right); box.appendChild(row);
@@ -169,6 +172,32 @@
       } catch (e) { toast(e.message); ok.disabled = false; }
     };
     btns.append(ok, no); p.appendChild(btns); p.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  /* ---------- Refund of an advance ---------- */
+  function openRefund(o) {
+    const p = $('apanel'); p.textContent = ''; p.classList.remove('hide');
+    p.append(el('h2', 'Refund advance: ' + o.InvoiceNo), el('p', o.Customer + '  |  Advance received ' + money(o.Advance), 'muted'));
+    p.append(el('label', 'Amount refunded, Rs'));
+    const amt = el('input'); amt.type = 'text'; amt.inputMode = 'decimal'; amt.autocomplete = 'off'; amt.value = o.Advance; p.appendChild(amt);
+    p.append(el('label', 'Paid from account *'));
+    const acc = el('select'), ph = el('option', 'Choose account...'); ph.value = ''; acc.appendChild(ph);
+    (lists.accounts || []).forEach(a => { const op = el('option', a.AccountName); op.value = a.AccountID; acc.appendChild(op); });
+    if (o.AdvanceAccountID) acc.value = o.AdvanceAccountID; p.appendChild(acc);
+    p.append(el('label', 'Refund date'));
+    const d = el('input'); d.type = 'date'; d.value = new Date().toISOString().slice(0, 10); p.appendChild(d);
+    const btns = el('div', undefined, 'btns'), ok = el('button', 'Confirm refund'), no = el('button', 'Close', 'ghost');
+    no.onclick = () => p.classList.add('hide');
+    ok.onclick = async () => {
+      ok.disabled = true;
+      try { await api('refundAdvance', { orderId: o.OrderID, amount: amt.value, accountId: acc.value, date: d.value }); toast('Advance refunded.'); p.classList.add('hide'); await load(); }
+      catch (e) { toast(e.message); ok.disabled = false; }
+    };
+    btns.append(ok, no); p.appendChild(btns); p.scrollIntoView({ behavior: 'smooth' });
+  }
+  async function undoRefund(o) {
+    if (!confirm('Undo the refund of ' + money(o.AdvanceRefunded) + ' on invoice ' + o.InvoiceNo + '? The money goes back into the account.')) return;
+    try { await api('undoAdvanceRefund', { orderId: o.OrderID }); toast('Refund undone.'); await load(); } catch (e) { toast(e.message); }
   }
 
   load();
